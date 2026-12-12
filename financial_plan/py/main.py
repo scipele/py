@@ -11,6 +11,7 @@ import json
 import os
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MultipleLocator, StrMethodFormatter
 from calculator import RetirementPlanner
 from tabulate import tabulate
 
@@ -57,13 +58,12 @@ def get_simulation_metrics(balances):
 
 
 def plot_results(balances, output_filename=None, show=True):
-    balances_in_millions = balances / 1_000_000
     metrics = get_simulation_metrics(balances)
 
     fig, ax = plt.subplots(figsize=(10, 6.5))
     weights = np.full(len(balances), 100 / len(balances))
     ax.hist(
-        balances_in_millions,
+        balances,
         bins=50,
         weights=weights,
         edgecolor='black',
@@ -72,14 +72,14 @@ def plot_results(balances, output_filename=None, show=True):
     )
 
     ax.axvline(
-        metrics['median_balance'] / 1_000_000,
+        metrics['median_balance'],
         color='red',
         linestyle='dashed',
         linewidth=2,
         label='Median Scenario'
     )
     ax.axvline(
-        metrics['risk_floor'] / 1_000_000,
+        metrics['risk_floor'],
         color='orange',
         linestyle='dotted',
         linewidth=2,
@@ -91,8 +91,14 @@ def plot_results(balances, output_filename=None, show=True):
         fontsize=12,
         pad=62
     )
-    ax.set_xlabel('Net Value (In Millions $)', fontsize=10)
+    ax.set_xlabel('Net Value ($)', fontsize=10)
     ax.set_ylabel('Percentage of Simulations', fontsize=10)
+    ax.xaxis.set_major_locator(MultipleLocator(5_000_000))
+    ax.xaxis.set_minor_locator(MultipleLocator(1_000_000))
+    ax.xaxis.set_major_formatter(StrMethodFormatter('${x:,.0f}'))
+    ax.set_xlim(right=100_000_000)
+    ax.tick_params(axis='x', which='major', labelsize=8, labelrotation=90)
+    ax.tick_params(axis='x', which='minor', length=4, color='gray')
     ax.grid(axis='y', alpha=0.3)
     ax.legend()
 
