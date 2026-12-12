@@ -8,3 +8,4 @@ financial_plan/output/results.md
 __pycache__/
 *.png
 *.pdf
+*.json
