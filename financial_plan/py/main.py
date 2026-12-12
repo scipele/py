@@ -47,24 +47,92 @@ def run_monte_carlo(user_inputs, num_simulations=5000):
     return np.array(final_balances)
 
 
-def plot_results(balances):
+def get_simulation_metrics(balances):
+    return {
+        "simulation_count": len(balances),
+        "median_balance": np.median(balances),
+        "risk_floor": np.percentile(balances, 10),
+        "depletion_probability": (balances < 0).mean()
+    }
+
+
+def plot_results(balances, output_filename=None, show=True):
     balances_in_millions = balances / 1_000_000
-    
-    plt.figure(figsize=(10, 6))
-    plt.hist(balances_in_millions, bins=50, edgecolor='black', color='skyblue', alpha=0.7)
-    
-    plt.axvline(np.percentile(balances_in_millions, 50), color='red', linestyle='dashed', linewidth=2, label='Median Scenario')
-    plt.axvline(np.percentile(balances_in_millions, 10), color='orange', linestyle='dotted', linewidth=2, label='Downside Risk (10th Percentile)')
-    
-    plt.title('Monte Carlo Simulation: Asset Value Distribution at Max Life Expectancy', fontsize=12)
-    plt.xlabel('Net Value (In Millions $)', fontsize=10)
-    plt.ylabel('Scenario Density Count', fontsize=10)
-    plt.grid(axis='y', alpha=0.3)
-    plt.legend()
-    plt.show()
+    metrics = get_simulation_metrics(balances)
+
+    fig, ax = plt.subplots(figsize=(10, 6.5))
+    weights = np.full(len(balances), 100 / len(balances))
+    ax.hist(
+        balances_in_millions,
+        bins=50,
+        weights=weights,
+        edgecolor='black',
+        color='skyblue',
+        alpha=0.7
+    )
+
+    ax.axvline(
+        metrics['median_balance'] / 1_000_000,
+        color='red',
+        linestyle='dashed',
+        linewidth=2,
+        label='Median Scenario'
+    )
+    ax.axvline(
+        metrics['risk_floor'] / 1_000_000,
+        color='orange',
+        linestyle='dotted',
+        linewidth=2,
+        label='Downside Risk (10th Percentile)'
+    )
+
+    ax.set_title(
+        'Monte Carlo Simulation: Asset Value Distribution at Max Life Expectancy',
+        fontsize=12,
+        pad=62
+    )
+    ax.set_xlabel('Net Value (In Millions $)', fontsize=10)
+    ax.set_ylabel('Percentage of Simulations', fontsize=10)
+    ax.grid(axis='y', alpha=0.3)
+    ax.legend()
+
+    summary = (
+        f"Simulations: {metrics['simulation_count']:,}\n"
+        f"Median Expected Balance: ${metrics['median_balance']:,.2f}\n"
+        f"10th Percentile Risk Floor: ${metrics['risk_floor']:,.2f}\n"
+        f"Probability of Capital Depletion: "
+        f"{metrics['depletion_probability'] * 100:.2f}%"
+    )
+    ax.text(
+        0.5,
+        1.02,
+        summary,
+        transform=ax.transAxes,
+        horizontalalignment='center',
+        verticalalignment='bottom',
+        fontsize=10,
+        bbox={
+            'boxstyle': 'round',
+            'facecolor': 'white',
+            'edgecolor': 'gray',
+            'alpha': 0.9
+        }
+    )
+
+    fig.tight_layout()
+    if output_filename:
+        fig.savefig(output_filename, dpi=150, bbox_inches='tight')
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
 
 
-def gen_report(inputs, report_filename="/home/dev/py/financial_plan/output/results.md"):
+def gen_report(
+    inputs,
+    report_filename="/home/dev/py/financial_plan/output/results.md",
+    simulation_balances=None
+):
     """
     Generates a deterministic financial report, completely overwriting old runs.
     Both tables are wrapped in markdown code blocks to preserve crisp visual spacing.
@@ -90,7 +158,32 @@ def gen_report(inputs, report_filename="/home/dev/py/financial_plan/output/resul
         ))
         f.write("\n```\n\n")
         
-        # --- SECTION 2: CALCULATE PROJECTIONS ---
+        # --- SECTION 2: MONTE CARLO SUMMARY AND CHART ---
+        if simulation_balances is not None:
+            metrics = get_simulation_metrics(simulation_balances)
+            chart_filename = os.path.join(
+                os.path.dirname(report_filename),
+                'monte_carlo_distribution.png'
+            )
+            plot_results(
+                simulation_balances,
+                output_filename=chart_filename,
+                show=False
+            )
+
+            f.write("--- MONTE CARLO SIMULATION METRICS ---\n")
+            f.write("```text\n")
+            f.write(
+                f"Simulations: {metrics['simulation_count']:,}\n"
+                f"Median Expected Balance: ${metrics['median_balance']:,.2f}\n"
+                f"10th Percentile Risk Floor: ${metrics['risk_floor']:,.2f}\n"
+                f"Probability of Capital Depletion: "
+                f"{metrics['depletion_probability'] * 100:.2f}%\n"
+            )
+            f.write("```\n\n")
+            f.write("![Monte Carlo asset distribution](monte_carlo_distribution.png)\n\n")
+
+        # --- SECTION 3: CALCULATE PROJECTIONS ---
         planner = RetirementPlanner(inputs)
         base_projection = planner.run_projection()
         
@@ -103,7 +196,7 @@ def gen_report(inputs, report_filename="/home/dev/py/financial_plan/output/resul
             formatted_row = [f"{int(val):,d}" if isinstance(val, (int, float)) else str(val) for val in row]
             formatted_rows = formatted_rows + [formatted_row]
             
-        # --- SECTION 3: WRITE OUT CLEAN TABLE ENCLOSED IN CODE BLOCKS ---
+        # --- SECTION 4: WRITE OUT CLEAN TABLE ENCLOSED IN CODE BLOCKS ---
         f.write("--- BASE PROJECTION (Deterministic) ---\n")
         f.write("```text\n")
         
@@ -120,18 +213,19 @@ def gen_report(inputs, report_filename="/home/dev/py/financial_plan/output/resul
 
 
 if __name__ == "__main__":
-    # 1. Generate report by calling gen_report() with inputs loaded from JSON
     inputs = load_inputs_from_json()
-    gen_report(inputs)
-    
-    # 2. Run stochastic data loops. What does this mean? It means we are running a Monte Carlo simulation to generate a distribution of possible outcomes based on random variations in investment returns. This helps us understand the range of potential future financial scenarios and assess risk.
+
     final_net_worths = run_monte_carlo(inputs)
-    
-    # 3. Print output metrics
-    print(f"\n--- SIMULATION METRICS FROM JSON ---")
-    print(f"Median Expected Balance: ${np.median(final_net_worths):,.2f}")
-    print(f"10th Percentile Risk Floor: ${np.percentile(final_net_worths, 10):,.2f}")
-    print(f"Probability of Capital Depletion: {(final_net_worths < 0).mean() * 100:.2f}%")
-    
-    # 4. Display distribution chart
+    metrics = get_simulation_metrics(final_net_worths)
+
+    print("\n--- SIMULATION METRICS FROM JSON ---")
+    print(f"Simulations: {metrics['simulation_count']:,}")
+    print(f"Median Expected Balance: ${metrics['median_balance']:,.2f}")
+    print(f"10th Percentile Risk Floor: ${metrics['risk_floor']:,.2f}")
+    print(
+        "Probability of Capital Depletion: "
+        f"{metrics['depletion_probability'] * 100:.2f}%"
+    )
+
+    gen_report(inputs, simulation_balances=final_net_worths)
     plot_results(final_net_worths)
